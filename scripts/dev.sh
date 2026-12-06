@@ -49,7 +49,7 @@ docker info >/dev/null 2>&1 || {
   exit 1
 }
 
-log "Starting infra (postgres, valkey, minio, mailpit)"
+log "Starting infra (postgres, valkey, minio)"
 (cd "$INFRA_DIR/local" && docker compose up -d) || {
   echo "Failed to start local infra. Aborting." >&2
   exit 1
@@ -59,7 +59,6 @@ log "Waiting for infra health checks"
 wait_healthy postgres
 wait_healthy valkey
 wait_healthy minio
-wait_healthy mailpit
 
 log "Backend: install, migrate, seed"
 if [ -d "$WORKSPACE_DIR/invai-backend" ]; then
@@ -87,7 +86,7 @@ else
   warn "invai-backend not found next to invai-infra — skipping migrate/seed"
 fi
 
-for repo in invai-web invai-floor; do
+for repo in invai-web; do
   dir="$WORKSPACE_DIR/$repo"
   if [ -d "$dir" ] && [ ! -d "$dir/node_modules" ]; then
     log "Installing $repo dependencies"
@@ -111,16 +110,14 @@ fi
 # the golden-path E2E suites see items reach `shipped` in seconds; an agent may still override it.
 export MOCK_CARRIER_TRANSIT_HOURS="${MOCK_CARRIER_TRANSIT_HOURS:-0.001}"
 
-log "Starting api, worker, imaging, web, floor (Ctrl-C stops these; infra keeps running)"
+log "Starting api, worker, imaging, web (Ctrl-C stops these; infra keeps running)"
 cd "$INFRA_DIR"
 # Per-command env (never global): the web SPA gets VITE_API_URL, the floor gets VITE_API_PROXY.
 # Both are set only when INVAI_API_PORT is, so the default path is unchanged. --strictPort makes
 # vite fail instead of drifting to a neighbour port.
 web_env=""
-floor_env=""
 if [ -n "${INVAI_API_PORT:-}" ]; then
   web_env="VITE_API_URL=http://localhost:$API_PORT "
-  floor_env="VITE_API_PROXY=http://localhost:$API_PORT "
 fi
 # B-388: the gate sets INVAI_NO_WATCH=1 so a backend or imaging edit cannot restart the stack mid-run.
 api_cmd="pnpm dev:api"
@@ -132,11 +129,10 @@ if [ "${INVAI_NO_WATCH:-}" = 1 ]; then
   imaging_reload=""
 fi
 exec node_modules/.bin/concurrently \
-  --names "api,worker,imaging,web,floor" \
-  --prefix-colors "blue,magenta,green,yellow,cyan" \
+  --names "api,worker,imaging,web" \
+  --prefix-colors "blue,magenta,green,yellow" \
   --prefix "[{name}]" \
   "cd ../invai-backend && $api_cmd" \
   "cd ../invai-backend && $worker_cmd" \
   "cd ../invai-imaging && uv run uvicorn app.main:app --host 0.0.0.0 --port $IMAGING_PORT$imaging_reload" \
-  "cd ../invai-web && ${web_env}pnpm dev --port $WEB_PORT --strictPort" \
-  "cd ../invai-floor && ${floor_env}pnpm dev --port $FLOOR_PORT --strictPort"
+  "cd ../invai-web && ${web_env}pnpm dev --port $WEB_PORT --strictPort"

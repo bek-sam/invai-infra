@@ -1,6 +1,6 @@
 # Local services for development. Matches production engines (Postgres, Valkey, S3).
-# Default profile (no --profile flag) starts infra only: postgres, valkey, minio, mailpit.
-# The `full` profile also builds and runs migrate, api, worker, imaging, web and floor from the
+# Default profile (no --profile flag) starts infra only: postgres, valkey, minio.
+# The `full` profile also builds and runs migrate, api, worker, imaging, and web from the
 # sibling repos' Dockerfiles, against its OWN database (invai_full), Valkey DB 9 and bucket
 # invai-full, so it never touches the shared dev data. Drive it with scripts/full.sh (one image
 # at a time, seed, down), not with a bare `docker compose up`. Every published port, infra and
@@ -36,7 +36,7 @@ services:
       retries: 10
 
   minio:
-    image: quay.io/minio/minio:latest
+    image: pgsty/minio:latest
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: invai
@@ -63,7 +63,7 @@ services:
   # exists; this uses quay.io/minio/mc (pinned by digest, as minio-init-full), matching the
   # quay.io/minio/minio server image above. The `full` profile bucket stays unversioned.
   minio-init:
-    image: quay.io/minio/mc@sha256:a7fe349ef4bd8521fb8497f55c6042871b2ae640607cf99d9bede5e9bdf11727
+    image: pgsty/mc:latest
     depends_on:
       minio:
         condition: service_healthy
@@ -82,15 +82,6 @@ services:
       "
     restart: "no"
 
-  # SMTP catcher for vendor and invite emails. UI at :8025, SMTP at :1025 (no auth).
-  mailpit:
-    image: axllent/mailpit:latest
-    ports: ["127.0.0.1:1025:1025", "127.0.0.1:8025:8025"]
-    healthcheck:
-      test: ["CMD", "/mailpit", "readyz"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
 
   # Trace viewer for local tracing (T-32-5), only with `--profile observability`. OTLP/HTTP on
   # 127.0.0.1:4318 (set OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 in the shell that starts
@@ -125,7 +116,7 @@ services:
 
   full-s3-init:
     profiles: ["full"]
-    image: quay.io/minio/mc@sha256:a7fe349ef4bd8521fb8497f55c6042871b2ae640607cf99d9bede5e9bdf11727
+    image: pgsty/mc:latest
     depends_on:
       minio:
         condition: service_healthy
@@ -168,8 +159,6 @@ services:
       WEB_ORIGIN: http://localhost:5173
       FLOOR_ORIGIN: http://localhost:5174
       FIELD_ENCRYPTION_KEY: k1:KzQaGJQ4pwuYge713w7utD2NrzYH21qNtk//UkCed+E=
-      SMTP_URL: smtp://mailpit:1025
-      MAIL_FROM: InvAI <no-reply@invai.test>
       # The mock carrier fakes its first scan after this many hours (backend default 2). Low,
       # like dev.sh, so the golden path's "item shipped" step does not wait two hours.
       MOCK_CARRIER_TRANSIT_HOURS: "0.001"
@@ -246,17 +235,6 @@ services:
     depends_on:
       - api
 
-  floor:
-    profiles: ["full"]
-    image: invai-full-floor:local
-    build:
-      context: ../..
-      dockerfile: invai-floor/Dockerfile
-      args:
-        VITE_API_URL: http://localhost:3000
-    ports: ["127.0.0.1:5174:8080"]
-    depends_on:
-      - api
 
 volumes:
   pgdata:
